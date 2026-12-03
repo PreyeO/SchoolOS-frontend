@@ -3365,6 +3365,25 @@ at all. A school rating one category lost the remark boxes on the other tab.
   no-traits and one-category cases fail. **Not seen in a browser:** the local
   backend was down.
 
+### Admin home "Total Students" read above the licensed seats (2026-12-03, development)
+**Cause:** the tile counted `GET /students/?is_active=true`, which filters on
+`membership__is_active`, the student's **account**. Graduating, transferring,
+withdrawing or expelling a student changes only `enrollment_status`
+(`UserService` bulk status change); the account stays on so history and parent
+access survive. Every student who had ever left still counted, while capacity
+(`_get_student_count`) counts only `active` + `suspended`.
+- The tile now uses the Subscription page's existing `getSeatUsage` (two
+  `page_size=1` counts by `enrollment_status`), so all three agree: backend
+  check, Subscription meter, home tile.
+- Its subtitle reads "of 1,120 seats" from `student_capacity` on the school
+  detail (billing fields go to this school's admins). It falls back to
+  "enrolled" if capacity is missing or that request fails; the count still shows.
+- `dashboard-api.test.ts`: 1,000 active accounts against 980 seat-holders.
+  The old code renders "1000", the fix "980". **Not checked against real data:**
+  `school_os_web` wasn't running.
+- **Rule:** to count current students, filter on `enrollment_status`, never
+  `is_active`. Staff tiles still use `is_active`, which is correct for staff.
+
 ## Next up
 
 Nothing is queued. The last full route audit (2026-08-31) found the backend

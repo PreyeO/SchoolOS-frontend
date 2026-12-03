@@ -1,9 +1,12 @@
 import { apiClient } from "@/lib/api/client";
-import { ATTENDANCE_ENDPOINTS, STUDENT_ENDPOINTS, TEACHER_ENDPOINTS } from "@/lib/api/endpoints";
+import { ATTENDANCE_ENDPOINTS, TEACHER_ENDPOINTS } from "@/lib/api/endpoints";
 import type { PaginatedResponse } from "@/lib/api/types";
 import type { AttendanceRecord } from "@/features/attendance/types";
 import { getCollectionSummary } from "@/features/fees/api/arrears-api";
 import type { FeeCollectionPoint } from "@/features/fees/types";
+import { getSeatUsage } from "@/features/settings/api/seat-usage-api";
+import { getSchoolDetail } from "@/lib/school/get-school-detail";
+import { getSchoolId } from "@/lib/school/get-school-id";
 import { toLocalIsoDate } from "@/lib/text/format-date";
 
 export interface KpiStat {
@@ -108,11 +111,32 @@ function feeCollectionStat(summary: FeeCollectionPoint[]): KpiStat {
 // checked here too for the same reason Fee Collection already was — showing
 // "0% attendance today" to someone who genuinely can't see any attendance
 // record is a different flavour of the identical problem.
+// The school's licensed seats, for "of N seats" under Total Students. Billing
+// fields are returned to this school's admins only; null when absent or the
+// request fails, and the tile then just says "enrolled".
+async function getStudentCapacity(): Promise<number | null> {
+  const schoolId = getSchoolId();
+  if (!schoolId) return null;
+  try {
+    return (await getSchoolDetail(schoolId)).student_capacity ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getOverviewStats(permissions: OverviewStatsPermissions): Promise<OverviewStats> {
   const today = toLocalIsoDate();
 
-  const [students, staff, todaysAttendance, feeSummary] = await Promise.all([
-    permissions.viewStudents ? countOf(STUDENT_ENDPOINTS.LIST(), { is_active: true }) : null,
+  const [seats, capacity, staff, todaysAttendance, feeSummary] = await Promise.all([
+    // Students occupying a seat: enrollment status active or suspended, the
+    // same rule as the backend's capacity check (UserService._get_student_count)
+    // and the Subscription page's meter. Was `is_active: true`, which is the
+    // student's ACCOUNT, and stays true after they graduate, transfer, withdraw
+    // or are expelled (only enrollment_status changes), so every student who
+    // had ever left was still counted and the tile read above the school's
+    // licensed seats.
+    permissions.viewStudents ? getSeatUsage() : null,
+    permissions.viewStudents ? getStudentCapacity() : null,
     permissions.viewStaff ? countOf(TEACHER_ENDPOINTS.LIST(), { is_active: true }) : null,
     permissions.viewAttendance
       ? apiClient
@@ -130,6 +154,7 @@ export async function getOverviewStats(permissions: OverviewStatsPermissions): P
   const present = todaysAttendance?.filter((r) => r.status === "present" || r.status === "late").length ?? 0;
   const marked = todaysAttendance?.length ?? 0;
   const attendancePct = marked > 0 ? Math.round((present / marked) * 100) : 0;
+  const students = seats === null ? null : seats.active + seats.suspended;
 
   return {
     students:
@@ -137,8 +162,11 @@ export async function getOverviewStats(permissions: OverviewStatsPermissions): P
         ? { label: "Total Students", ...NOT_PERMITTED }
         : {
             label: "Total Students",
-            value: String(students),
-            trend: { direction: "flat", label: "enrolled" },
+            value: students.toLocaleString(),
+            trend: {
+              direction: "flat",
+              label: capacity ? `of ${capacity.toLocaleString()} seats` : "enrolled",
+            },
             hasData: students > 0,
             permitted: true,
           },
