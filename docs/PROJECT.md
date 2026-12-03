@@ -3384,6 +3384,16 @@ access survive. Every student who had ever left still counted, while capacity
 - **Rule:** to count current students, filter on `enrollment_status`, never
   `is_active`. Staff tiles still use `is_active`, which is correct for staff.
 
+### Processing-fee notice at checkout (2026-12-03, development)
+The payer now bears gateway charges (switched in the Paystack and Flutterwave
+dashboards, not in code), so the amount on the gateway's page is above the
+total we show. `GatewayPicker`, used by both checkouts (Buy result cards, SMS
+top-up), now says under the choice: "A small processing fee from {Paystack |
+Flutterwave} is added at checkout, so you'll pay slightly more than the total
+above." No figure, because the gateway computes it per provider and card.
+Tested (`gateway-picker.test.tsx`). Nothing on the marketing site quotes a
+card or SMS price, so nothing else needed it.
+
 ## Next up
 
 Nothing is queued. The last full route audit (2026-08-31) found the backend
