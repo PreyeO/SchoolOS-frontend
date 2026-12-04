@@ -14,13 +14,31 @@ import type {
 // components, not just the one being entered. page_size=100 (the backend max)
 // covers a 30-student class over three components with room to spare; the caller
 // reports the overflow rather than silently truncating a grid.
+// Every score for one class × subject × term, all pages.
+//
+// Was a single page of 100, which silently capped a subject at 100 score rows:
+// one per student PER assessment, so a class of 35 with CA 1, CA 2 and an exam
+// is already 105. The backend orders -created_at, so the OLDEST scores fell
+// off: their boxes showed empty though saved, the per-assessment counts and the
+// submit warning undercounted, re-saving one of them looked unsaved forever
+// (the screen never saw the saved copy), and the admin's review dialog showed
+// an incomplete sheet before Approve. 100 is the backend's max_page_size.
 export async function getScores(
   filters: ScoreFilters,
 ): Promise<{ scores: Score[]; total: number }> {
-  const { data } = await apiClient.get<PaginatedResponse<Score>>(SCORE_ENDPOINTS.LIST(), {
-    params: { ...filters, page_size: 100 },
-  });
-  return { scores: data.results, total: data.count };
+  const scores: Score[] = [];
+  let page = 1;
+  let total = 0;
+  for (;;) {
+    const { data } = await apiClient.get<PaginatedResponse<Score>>(SCORE_ENDPOINTS.LIST(), {
+      params: { ...filters, page_size: 100, page },
+    });
+    scores.push(...data.results);
+    total = data.count;
+    if (!data.next || data.results.length === 0) break;
+    page += 1;
+  }
+  return { scores, total };
 }
 
 // Upserts on (student, subject, academic_period, grade_component), so a partial

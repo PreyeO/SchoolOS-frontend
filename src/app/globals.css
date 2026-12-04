@@ -217,6 +217,31 @@
   }
 }
 
+/* ─── Modal centring ──────────────────────────────────────────────
+   Used by ui/dialog and ui/alert-dialog. They used to centre with
+   top/left 50% plus -translate-x/y-1/2, and Tailwind 4 writes that as the
+   standalone `translate` property, which Chrome only supports from 104.
+   Older Chrome, still common on budget Android phones and tablets, ignored
+   it: the modal's top-left corner sat at the screen's centre and the rest
+   hung off the right and bottom (reported on a teacher's tablet).
+
+   This centres the old way that every browser handles: pinned to all four
+   edges, margin auto, height fit-content (h-fit on the element). The cap has
+   a vh fallback because dvh is Chrome 108+, and without a cap a tall modal's
+   auto margins go negative and push its top off-screen.
+
+   In `components` so a screen's own max-h-[…] utility still wins. */
+@layer components {
+  .modal-fit {
+    max-height: calc(100vh - 2rem);
+  }
+  @supports (height: 100dvh) {
+    .modal-fit {
+      max-height: calc(100dvh - 2rem);
+    }
+  }
+}
+
 /* ─── Utilities ──────────────────────────────────────────────── */
 @layer utilities {
   .bg-dot-grid {

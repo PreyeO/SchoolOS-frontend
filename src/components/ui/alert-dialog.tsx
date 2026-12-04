@@ -40,7 +40,10 @@ function AlertDialogContent({ className, ...props }: React.ComponentProps<typeof
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-n-200 bg-popover bg-clip-padding p-5 text-popover-foreground shadow-lg duration-150 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          // Centred without `translate` (Chrome 104+), and height-capped with
+          // scrolling, same as ui/dialog: see .modal-fit in globals.css. The
+          // pre-submit score warning overflowed a teacher's tablet this way.
+          "modal-fit fixed top-0 right-0 bottom-0 left-0 z-50 m-auto grid h-fit grid-cols-[minmax(0,1fr)] w-[calc(100%-2rem)] max-w-md gap-4 overflow-y-auto rounded-xl border border-n-200 bg-popover bg-clip-padding p-5 text-popover-foreground shadow-lg duration-150 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}
