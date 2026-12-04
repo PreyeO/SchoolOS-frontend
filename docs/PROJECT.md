@@ -3394,6 +3394,45 @@ above." No figure, because the gateway computes it per provider and card.
 Tested (`gateway-picker.test.tsx`). Nothing on the marketing site quotes a
 card or SMS price, so nothing else needed it.
 
+### Dialogs off-screen on older Android; score sheet "unsaved" after saving (2026-12-04, development)
+Reported from a teacher's tablet with photos.
+
+**1. Every dialog hung off the bottom-right on older browsers.** `ui/dialog`
+and `ui/alert-dialog` centred with `top-1/2 left-1/2 -translate-x/y-1/2`.
+Tailwind 4 emits that as the standalone `translate` property (confirmed in the
+built CSS), which Chrome only supports from **104**, and budget phones and
+tablets often run older Chrome. Ignored, it put the modal's top-left corner at
+the screen's centre.
+- Both now centre with `top/right/bottom/left-0 m-auto h-fit` plus
+  `.modal-fit` (globals.css, `@layer components` so a screen's own `max-h-[…]`
+  wins): `max-height: calc(100vh - 2rem)`, upgraded to dvh under `@supports`,
+  because dvh is Chrome 108+ and an uncapped tall modal's auto margins go
+  negative. Every dialog in the app is built on these two.
+- Verified with puppeteer on the install-guide dialog at 360×780, 800×1280,
+  1280×800 and 740×360, normally and with `*{translate:none}` injected to
+  imitate old Chrome: all centred and on-screen. The old code under the same
+  injection measured top-left at 400,640 on 800×1280, 48px off the right:
+  the reported bug.
+- **Rule:** don't centre fixed overlays with `-translate-1/2` in this app.
+  Icons still vertically centred that way (inputs, sidebar) only shift a few
+  px on old Chrome; cosmetic, left alone.
+
+**2. "Saved 8 scores." above "8 unsaved changes".** Two causes:
+- `onSuccess` only invalidated. The screen decides "unsaved" against the
+  cached scores, which stayed stale until the refetch landed (seconds on a
+  school connection). It now `setQueryData`s the response's `applied` rows into
+  that sheet's cache first (`mergeSavedScores`, keyed on student and
+  component), then invalidates as before. Same ScoreSerializer shape.
+- **`getScores` read one page of 100.** A subject has one row per student per
+  assessment (35 × 3 = 105), the backend lists `-created_at` with
+  `max_page_size` 100, so the oldest scores dropped: empty boxes for saved
+  scores, undercounted tab progress and submit warning, re-saved old scores
+  "unsaved" forever, and **the admin review dialog showed an incomplete sheet
+  before Approve**. It now reads every page.
+- `use-enter-scores.test.ts`: the cache is updated before a never-ending
+  refetch; 105 rows across two pages. Each fails on the old code (the old
+  `getScores` returns 100).
+
 ## Next up
 
 Nothing is queued. The last full route audit (2026-08-31) found the backend
