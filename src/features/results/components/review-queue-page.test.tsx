@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { RESULT_SUBMISSION_ENDPOINTS } from "@/lib/api/endpoints";
+import { RESULT_SUBMISSION_ENDPOINTS, SUBJECT_ENDPOINTS } from "@/lib/api/endpoints";
 import { apiUrl, server } from "@/test/msw/server";
 import { renderWithClient } from "@/test/render";
 
@@ -52,18 +52,32 @@ function makeTerm(total: number, awaiting: number[]): ResultSubmission[] {
 // server pages 1, 2 and 3 before the backend could filter or order by status.
 const AWAITING = [0, 30, 50, 55];
 let term = makeTerm(60, AWAITING);
+// Subject ids deactivated school-wide, served by the subjects endpoint.
+let inactive: string[] = [];
 const requests: URLSearchParams[] = [];
 
-// Behaves like the endpoint after backend cb9e018: ?status= filters,
-// ?ordering=-status sorts, and an out-of-range page is DRF's 404.
+// Behaves like the endpoint after backend cb9e018: ?status= and ?subject=
+// filter, ?ordering=-status sorts, and an out-of-range page is DRF's 404.
 function serveBackend() {
   server.use(
+    http.get(apiUrl(SUBJECT_ENDPOINTS.LIST()), () =>
+      HttpResponse.json({
+        count: term.length,
+        next: null,
+        previous: null,
+        results: term.map((s) => ({ id: s.subject, name: s.subject_name, level: "junior_secondary", is_core: false, is_active: !inactive.includes(s.subject) })),
+      }),
+    ),
     http.get(apiUrl(RESULT_SUBMISSION_ENDPOINTS.LIST()), ({ request }) => {
       const params = new URL(request.url).searchParams;
       requests.push(params);
       const size = Number(params.get("page_size") ?? 25);
       const page = Number(params.get("page") ?? 1);
-      let rows = term.filter((s) => !params.get("status") || s.status === params.get("status"));
+      let rows = term.filter(
+        (s) =>
+          (!params.get("status") || s.status === params.get("status")) &&
+          (!params.get("subject") || s.subject === params.get("subject")),
+      );
       if (params.get("ordering")?.startsWith("-status")) {
         rows = [...rows].sort((a, b) => b.status.localeCompare(a.status));
       }
@@ -79,14 +93,29 @@ function serveBackend() {
   );
 }
 
-// The list's own requests, not the page_size=1 count lookups.
-const listRequests = () => requests.filter((p) => p.get("page_size") !== "1");
+// The list's own requests (always ordered), not the count lookups.
+const listRequests = () => requests.filter((p) => p.has("ordering"));
 
 describe("ReviewQueuePage", () => {
   beforeEach(() => {
     term = makeTerm(60, AWAITING);
+    inactive = [];
     requests.length = 0;
     serveBackend();
+  });
+
+  // SPNPSS deactivated a subject with an unapproved sheet. The dashboard
+  // leaves it out of "awaiting"; the list can't, so it's labelled, and the
+  // headline figure matches the dashboard's.
+  it("labels a deactivated subject's row and leads with the dashboard's count", async () => {
+    inactive = [`subj-${AWAITING[1]}`];
+    renderWithClient(<ReviewQueuePage initialStatus="submitted" />);
+
+    for (const i of AWAITING) expect(await screen.findByText(name(i))).toBeInTheDocument();
+    expect(await screen.findAllByText("Subject deactivated")).toHaveLength(1);
+    expect(await screen.findByText(/for a deactivated subject/)).toHaveTextContent(
+      "3 awaiting your review this term, plus 1 for a deactivated subject, which doesn’t hold up publishing",
+    );
   });
 
   it("opened from the dashboard's 'awaiting review', asks the server for exactly those", async () => {
@@ -133,7 +162,9 @@ describe("ReviewQueuePage", () => {
     // Back on page 1 (the controls hide once everything fits on one page),
     // showing its rows rather than an error for the page that's gone.
     expect(await screen.findByText(name(0))).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
+    // Waited for, not checked at once: page 1 first renders from cache (still
+    // 27 rows, so still paged) and only then refetches to the real 25.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument());
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(25);
   });

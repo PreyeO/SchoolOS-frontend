@@ -19,6 +19,7 @@ import { useArmSubjects } from "@/features/teaching-assignments/hooks/use-arm-su
 import { useArmAssignments } from "@/features/teaching-assignments/hooks/use-arm-assignments";
 
 import { useReviewQueue } from "../hooks/use-review-queue";
+import { lockableSubjects } from "../lib/lockable-subjects";
 import {
   useClassArmResults,
   useLockClassArmResult,
@@ -89,7 +90,10 @@ export function PublishResultsPage() {
   // counting those made every unstaffed subject invisible — this screen said
   // "All 2 subjects approved" while the server refused the lock and named
   // twenty more.
-  const offeredSubjects = useMemo(() => (offerings ?? []).map((o) => o.subject), [offerings]);
+  //
+  // Active subjects only, like the backend's lock: a deactivated subject (the
+  // only way out for one that already has scores) must not hold the class up.
+  const offeredSubjects = useMemo(() => lockableSubjects(offerings), [offerings]);
 
   const submissionBySubject = useMemo(() => {
     const map = new Map<string, ResultSubmission>();

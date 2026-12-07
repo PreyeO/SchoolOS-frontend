@@ -1,7 +1,9 @@
 "use client";
 
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { useSubjects } from "@/features/settings/hooks/use-subjects";
 import { apiClient } from "@/lib/api/client";
 import { RESULT_SUBMISSION_ENDPOINTS } from "@/lib/api/endpoints";
 import type { PaginatedResponse } from "@/lib/api/types";
@@ -94,32 +96,82 @@ export async function getReviewQueuePage(
   return data;
 }
 
-// How many of this term's submissions are in each status, as four requests
-// of page_size=1 reading only `count`. For the admin home, which shows these
-// numbers and nothing else, instead of downloading every submission
-// (useReviewQueue) to count them in the browser.
+// How many of this term's submissions are in each status, for the admin home
+// and the review queue's summary line: four requests of page_size=1 reading
+// only `count`, instead of downloading every submission (useReviewQueue).
+//
+// Deactivated subjects don't count. They can't block Publish Results (the
+// backend's lock only waits on active subjects, see lockableSubjects), so a
+// deactivated subject's half-finished sheet showing as "awaiting your review"
+// or "not submitted yet" is work nobody needs to do. The endpoint can't filter
+// on the subject being active, so each deactivated subject's own submissions
+// are fetched (rarely more than a few, one row per class arm) and subtracted.
 export type SubmissionStatusCounts = Record<SubmissionStatus, number>;
 
-export async function getSubmissionStatusCounts(academicPeriodId: string): Promise<SubmissionStatusCounts> {
-  const statuses: SubmissionStatus[] = ["submitted", "rejected", "draft", "approved"];
-  const counts = await Promise.all(
-    statuses.map(async (status) => {
-      const { data } = await apiClient.get<PaginatedResponse<ResultSubmission>>(RESULT_SUBMISSION_ENDPOINTS.LIST(), {
-        params: { academic_period: academicPeriodId, status, page_size: 1 },
-      });
-      return [status, data.count] as const;
-    }),
-  );
-  return Object.fromEntries(counts) as SubmissionStatusCounts;
+const STATUSES: SubmissionStatus[] = ["submitted", "rejected", "draft", "approved"];
+
+// Takes `excluded` submissions out of whole-term `counts`, by status, never
+// below zero. Pure, for testing.
+export function excludeSubmissions(
+  counts: SubmissionStatusCounts,
+  excluded: Pick<ResultSubmission, "status">[],
+): SubmissionStatusCounts {
+  const next = { ...counts };
+  excluded.forEach((s) => {
+    if (s.status in next) next[s.status] = Math.max(0, next[s.status] - 1);
+  });
+  return next;
+}
+
+async function getSubjectSubmissions(academicPeriodId: string, subjectId: string): Promise<ResultSubmission[]> {
+  const rows: ResultSubmission[] = [];
+  let page = 1;
+  for (;;) {
+    const { data } = await apiClient.get<PaginatedResponse<ResultSubmission>>(RESULT_SUBMISSION_ENDPOINTS.LIST(), {
+      params: { academic_period: academicPeriodId, subject: subjectId, page_size: 100, page },
+    });
+    rows.push(...data.results);
+    if (!data.next || data.results.length === 0) break;
+    page += 1;
+  }
+  return rows;
+}
+
+export async function getSubmissionStatusCounts(
+  academicPeriodId: string,
+  inactiveSubjectIds: string[] = [],
+): Promise<SubmissionStatusCounts> {
+  const [counts, excluded] = await Promise.all([
+    Promise.all(
+      STATUSES.map(async (status) => {
+        const { data } = await apiClient.get<PaginatedResponse<ResultSubmission>>(RESULT_SUBMISSION_ENDPOINTS.LIST(), {
+          params: { academic_period: academicPeriodId, status, page_size: 1 },
+        });
+        return [status, data.count] as const;
+      }),
+    ),
+    Promise.all(inactiveSubjectIds.map((id) => getSubjectSubmissions(academicPeriodId, id))),
+  ]);
+  return excludeSubmissions(Object.fromEntries(counts) as SubmissionStatusCounts, excluded.flat());
 }
 
 export function useSubmissionStatusCounts(academicPeriodId: string | null | undefined) {
+  // The school's subject list says which are deactivated. Readable by any
+  // school member. If it fails, counts still load, just without the
+  // exclusion, rather than never appearing.
+  const subjects = useSubjects();
+  const inactiveSubjectIds = useMemo(
+    () => (subjects.data ?? []).filter((s) => s.is_active === false).map((s) => s.id).sort(),
+    [subjects.data],
+  );
+
   return useQuery({
     // Under REVIEW_QUEUE_QUERY_KEY, so approve/reject/unlock (which invalidate
-    // ["results"]) refresh these too.
-    queryKey: [...REVIEW_QUEUE_QUERY_KEY, "counts", academicPeriodId],
-    queryFn: () => getSubmissionStatusCounts(academicPeriodId as string),
-    enabled: !!academicPeriodId,
+    // ["results"]) refresh these too. The deactivated ids are in the key so
+    // deactivating a subject recounts.
+    queryKey: [...REVIEW_QUEUE_QUERY_KEY, "counts", academicPeriodId, inactiveSubjectIds],
+    queryFn: () => getSubmissionStatusCounts(academicPeriodId as string, inactiveSubjectIds),
+    enabled: !!academicPeriodId && !subjects.isPending,
   });
 }
 
