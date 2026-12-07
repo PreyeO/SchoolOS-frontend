@@ -6,6 +6,7 @@ import { ErrorState } from "@/components/shared/error-state";
 import { PaginationControls } from "@/components/shared/pagination-controls";
 import { isNotFoundError } from "@/lib/api/get-error-message";
 import { useClasses } from "@/features/settings/hooks/use-classes";
+import { useSubjects } from "@/features/settings/hooks/use-subjects";
 import { buildArmOptions } from "@/lib/school/arm-options";
 import { useTermSelection } from "@/lib/school/use-term-selection";
 
@@ -72,9 +73,20 @@ export function ReviewQueuePage({ initialStatus = "" }: Props) {
 
   const armGroups = useMemo(() => buildArmOptions(classes ?? []), [classes]);
   const { subjects, isPending: subjectsPending } = useReviewQueueSubjects(armId);
-  const { submissions, awaiting } = useReviewQueueView({ submissions: queuePage?.results });
+  const { submissions } = useReviewQueueView({ submissions: queuePage?.results });
   const count = queuePage?.count ?? 0;
   const filtered = !!status || narrowed;
+
+  // Subjects deactivated school-wide. Their submissions don't block Publish
+  // Results and are left out of `counts` (see useSubmissionStatusCounts), but
+  // the server-paged list still returns them, so they're labelled and the
+  // summary below says how many of the rows they account for.
+  const { data: schoolSubjects } = useSubjects();
+  const inactiveSubjectIds = useMemo(
+    () => new Set((schoolSubjects ?? []).filter((s) => s.is_active === false).map((s) => s.id)),
+    [schoolSubjects],
+  );
+  const awaiting = submissions.filter((s) => s.status === "submitted" && !inactiveSubjectIds.has(s.subject)).length;
 
   // Approving the last row on page 2 leaves no page 2, and the server answers
   // it with "Invalid page" (404). Step back rather than show an error with work
@@ -83,12 +95,19 @@ export function ReviewQueuePage({ initialStatus = "" }: Props) {
   if (isError && page > 1 && isNotFoundError(error)) setPage(page - 1);
 
   const statusSummary = STATUS_FILTERS.find((f) => f.value === status)?.summary;
+  // With a status picked and nothing narrowed, the dashboard's figure (active
+  // subjects only) leads, so "3 awaiting" there reads "3 awaiting" here. The
+  // list's own count also has the deactivated subjects' rows; name the gap.
+  const statusCount = status && !narrowed && counts ? counts[status] : count;
+  const deactivatedRows = status && !narrowed && counts ? Math.max(0, count - counts[status]) : 0;
   const summary = status ? (
-    // The response's count is this status across the whole term (and any
-    // class/subject filter), so this can say "this term" honestly.
     <>
-      <span className="font-medium text-ink">{count}</span> {statusSummary}
+      <span className="font-medium text-ink">{statusCount}</span> {statusSummary}
       {narrowed ? " for these filters" : " this term"}
+      {deactivatedRows > 0 &&
+        (deactivatedRows === 1
+          ? ", plus 1 for a deactivated subject, which doesn’t hold up publishing"
+          : `, plus ${deactivatedRows} for deactivated subjects, which don’t hold up publishing`)}
     </>
   ) : !narrowed && counts ? (
     counts.submitted === 0 ? (
@@ -164,6 +183,7 @@ export function ReviewQueuePage({ initialStatus = "" }: Props) {
               <ReviewQueueList
                 submissions={submissions}
                 summary={summary}
+                inactiveSubjectIds={inactiveSubjectIds}
                 isApproving={approve.isPending}
                 onView={setViewing}
                 onApprove={(s) => approve.mutate({ id: s.id })}

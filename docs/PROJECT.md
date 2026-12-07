@@ -3433,6 +3433,38 @@ the screen's centre.
   refetch; 105 rows across two pages. Each fails on the old code (the old
   `getScores` returns 100).
 
+### Publish Results waited on deactivated subjects (2026-12-07, development)
+SPNPSS couldn't remove two unapproved subjects from an arm (the backend
+refuses once scores exist), so they deactivated them school-wide. The backend
+then locks without them: `_expected_subjects_for_arm` filters
+`is_active=True`. Publish Results still listed them as "scores started, not
+submitted" and never showed the button, because `GET
+/class-arms/{id}/subjects/` returns every offering, deactivated subjects
+included (`subject.is_active: false`), and the page used them all.
+- `lockableSubjects` (lib, tested) keeps only active subjects, missing flag =
+  active, and the page's readiness list uses it. Frontend-only; the backend
+  was already right.
+- **Score entry needed nothing:** `my-assignments` already filters
+  `subject__is_active=True` (academic/services.py), so a deactivated subject
+  leaves the teacher's sheets on the next online load. The persisted offline
+  copy can show it until then, and saving to it is refused server-side.
+- **Status counts exclude deactivated subjects** (`useSubmissionStatusCounts`,
+  so the admin home card and the review queue's summary): the four status
+  counts, minus each deactivated subject's own submissions (fetched per
+  subject; `excludeSubmissions` is pure and tested). The endpoint can't filter
+  on subject activeness. Deactivated ids come from `useSubjects` and are in the
+  query key, so deactivating recounts.
+- **Result Review** can't drop those rows from its server-paged list, so it
+  labels them "Subject deactivated". With a status picked, the summary leads
+  with the dashboard's figure: "3 awaiting your review this term, plus 1 for a
+  deactivated subject, which doesn't hold up publishing".
+- `getSubjects` read one page of 100 (`max_page_size`); a Primary + JSS + SSS
+  school can pass that. It now reads every page.
+- Tests: `use-review-queue.test.ts`, plus a labelled-row case in
+  `review-queue-page.test.tsx`. Both fail with the subtraction removed. Its
+  step-back test now waits for Next to go, because page 1 first renders from
+  cache (27 rows) before refetching (25); it was racing that.
+
 ## Next up
 
 Nothing is queued. The last full route audit (2026-08-31) found the backend

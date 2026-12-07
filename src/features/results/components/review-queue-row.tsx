@@ -21,6 +21,10 @@ const STATUS_META: Record<SubmissionStatus, { label: string; className: string }
 
 interface Props {
   submission: ResultSubmission;
+  // The subject has since been deactivated school-wide. Its sheet no longer
+  // blocks Publish Results and is left out of every "awaiting" count, but the
+  // server-paged list can't drop it, so it's labelled instead.
+  subjectDeactivated?: boolean;
   isApproving: boolean;
   onView: () => void;
   onApprove: () => void;
@@ -31,6 +35,7 @@ interface Props {
 // One subject's submission, with only the actions its current status allows.
 export function ReviewQueueRow({
   submission: s,
+  subjectDeactivated = false,
   isApproving,
   onView,
   onApprove,
@@ -44,7 +49,17 @@ export function ReviewQueueRow({
           left ~90px and truncated to "Agricultur…". Truncation stays from sm up,
           where the row is one line and there's room for all of it. */}
       <span className="min-w-0 basis-full sm:flex-1 sm:basis-0">
-        <span className="block text-sm font-medium text-ink sm:truncate">{s.subject_name}</span>
+        <span className="block text-sm font-medium text-ink sm:truncate">
+          {s.subject_name}
+          {subjectDeactivated && (
+            <span
+              className="ml-2 rounded-full bg-n-100 px-2 py-0.5 align-middle text-[11px] font-medium text-n-500"
+              title="This subject was deactivated. It doesn't hold up publishing and isn't counted as waiting."
+            >
+              Subject deactivated
+            </span>
+          )}
+        </span>
         <span className="block text-xs text-n-400 sm:truncate">
           {armDisplayName({ name: s.arm_name }, s.class_name)}
           {s.submitted_at && s.submitted_by && (

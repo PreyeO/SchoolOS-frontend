@@ -13,6 +13,8 @@ interface Props {
   // server (it can't see the rest of the term), "N awaiting your review this
   // term" when filtered by status (it reads the whole term).
   summary: ReactNode;
+  // Subjects deactivated school-wide; their rows get a label.
+  inactiveSubjectIds?: ReadonlySet<string>;
   isApproving: boolean;
   onView: (s: ResultSubmission) => void;
   onApprove: (s: ResultSubmission) => void;
@@ -23,6 +25,7 @@ interface Props {
 export function ReviewQueueList({
   submissions,
   summary,
+  inactiveSubjectIds,
   isApproving,
   onView,
   onApprove,
@@ -38,6 +41,7 @@ export function ReviewQueueList({
           <ReviewQueueRow
             key={s.id}
             submission={s}
+            subjectDeactivated={inactiveSubjectIds?.has(s.subject) ?? false}
             isApproving={isApproving}
             onView={() => onView(s)}
             onApprove={() => onApprove(s)}
