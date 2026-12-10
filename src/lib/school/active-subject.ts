@@ -10,3 +10,16 @@ import type { SubjectResponse } from "@/features/onboarding/types";
 export function isActiveSubject(subject: Pick<SubjectResponse, "is_active">): boolean {
   return subject.is_active !== false;
 }
+
+// A subject on a class arm is live only when both flags hold: the offering
+// itself (turned off on this one arm when removed after scores existed) and the
+// subject (turned off school-wide). Mirrors the backend's
+// ResultsService._expected_subjects_for_arm — anything failing this is out of
+// the lock, averages, rankings and score entry. GET /class-arms/{id}/subjects/
+// still returns both kinds so history can be shown; filter with this.
+export function isActiveOffering(offering: {
+  is_active?: boolean;
+  subject: Pick<SubjectResponse, "is_active">;
+}): boolean {
+  return offering.is_active !== false && isActiveSubject(offering.subject);
+}

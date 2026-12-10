@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { useArmSubjects } from "@/features/teaching-assignments/hooks/use-arm-subjects";
+import { isActiveOffering } from "@/lib/school/active-subject";
 
 import { getBroadsheet } from "../api/report-card-api";
 import type { StudentSubjectResult } from "../types";
@@ -61,17 +62,19 @@ export function useBroadsheet(
     (query.data?.rows ?? []).forEach((row) => row.subjects.forEach((s) => scored.add(s.subject)));
 
     const byId = new Map<string, BroadsheetColumn>();
-    // Offerings first — the authoritative list, in its own order.
-    (offerings ?? []).forEach((o) =>
+    // Active offerings first — the authoritative list, in its own order. A
+    // deactivated offering has had its scores dropped, so a column for it would
+    // only ever be empty and wrongly count towards "subjects with no scores".
+    (offerings ?? []).filter(isActiveOffering).forEach((o) =>
       byId.set(o.subject.id, {
         subjectId: o.subject.id,
         name: o.subject.name,
         hasAnyScore: scored.has(o.subject.id),
       }),
     );
-    // Then anything with scores that is no longer offered. Removing an offering
-    // is refused once scores exist, but a historical term can still carry one,
-    // and dropping the column would silently hide real marks.
+    // Then anything with scores that is no longer (actively) offered. A
+    // broadsheet locked before the subject was deactivated still carries its
+    // marks, and dropping the column would silently hide them.
     (query.data?.rows ?? []).forEach((row) =>
       row.subjects.forEach((s) => {
         if (!byId.has(s.subject)) {

@@ -27,9 +27,9 @@ export function useAddArmSubjects() {
 export function useRemoveArmSubject() {
   const queryClient = useQueryClient();
 
-  // Refused outright once any Score exists for (class_arm, subject) — the
-  // offering is part of results history by then. The backend's message says so;
-  // it surfaces through the shared error toast.
+  // Deletes the offering, or — once any Score exists for (class_arm, subject) —
+  // deactivates it instead, keeping it as results history. Either way it drops
+  // out of every isActiveOffering list, and re-offering it reactivates the row.
   return useMutationWithToast((id: string) => removeArmSubject(id), "Subject removed", () => {
     // Teacher assignments for the subject are NOT cleared by the backend, so
     // refresh the staff side to reflect whatever is actually left.
