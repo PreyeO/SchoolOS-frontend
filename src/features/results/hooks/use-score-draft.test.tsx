@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { roster, score, signInAs } from "@/test/fixtures";
 
 import { readScoreDraft, scoreDraftKey, writeScoreDraft } from "../lib/score-draft-storage";
-import type { BulkScoreEntryPayload, Score } from "../types";
+import type { BulkScoreClearPayload, BulkScoreClearResponse, BulkScoreEntryPayload, Score } from "../types";
+import { SCORE_CLEAR_MUTATION_KEY } from "./use-clear-scores";
 import { SCORE_ENTRY_MUTATION_KEY } from "./use-enter-scores";
 import { scoreError, useScoreDraft, type ScoreSheetKeys } from "./use-score-draft";
 
@@ -37,6 +38,34 @@ function queueSave(client: QueryClient, entries: { student_id: string; score: nu
   void mutation.execute(payload);
 }
 
+function clearPayload(studentIds: string[]): BulkScoreClearPayload {
+  return {
+    class_arm_id: "arm",
+    subject_id: "maths",
+    academic_period_id: "t1",
+    cleared_at: "2026-10-01T09:00:00Z",
+    entries: studentIds.map((student_id) => ({ student_id, grade_component_id: "ca1" })),
+  };
+}
+
+// A clear that is queued but hasn't reached the server.
+function queueClear(client: QueryClient, studentIds: string[]) {
+  const mutation = client.getMutationCache().build(client, {
+    mutationKey: SCORE_CLEAR_MUTATION_KEY,
+    mutationFn: () => new Promise(() => {}),
+  });
+  void mutation.execute(clearPayload(studentIds));
+}
+
+// A clear that reached the server and came back with this result.
+function finishClear(client: QueryClient, studentIds: string[], result: BulkScoreClearResponse) {
+  const mutation = client.getMutationCache().build(client, {
+    mutationKey: SCORE_CLEAR_MUTATION_KEY,
+    mutationFn: async () => result,
+  });
+  return mutation.execute(clearPayload(studentIds));
+}
+
 describe("useScoreDraft", () => {
   let client: QueryClient;
   beforeEach(() => {
@@ -54,10 +83,62 @@ describe("useScoreDraft", () => {
     expect(result.current.changed).toEqual([["s3", "12"]]);
   });
 
-  it("never counts a cleared cell as sendable", () => {
+  it("sends an emptied box as a clear, never as a score", () => {
     const { result } = setup(client, { scores: [score("s1", "ca1", "10")], at: 1 });
-    act(() => result.current.setScore("s1", "  "));
+    act(() => {
+      result.current.setScore("s1", "  "); // had a saved score
+      result.current.setScore("s2", ""); // never had one
+    });
     expect(result.current.changed).toEqual([]);
+    expect(result.current.cleared).toEqual(["s1"]);
+  });
+
+  it("Clear column marks every saved score for removal, and a refetch doesn't refill it", () => {
+    const hook = setup(client, { scores: [score("s1", "ca1", "10"), score("s2", "ca1", "7")], at: 1 });
+    act(() => hook.result.current.clearAll());
+    expect(hook.result.current.cleared.sort()).toEqual(["s1", "s2"]);
+
+    hook.rerender({ scores: [score("s1", "ca1", "10"), score("s2", "ca1", "7")], at: 2 });
+    // s3 never had a score, so its "" matched the seed and is simply dropped.
+    expect(hook.result.current.draft).toEqual({ s1: "", s2: "" });
+    expect(hook.result.current.cleared.sort()).toEqual(["s1", "s2"]);
+  });
+
+  it("treats a queued clear as committed, without deleting the only stored copy", async () => {
+    const { result } = setup(client, { scores: [score("s1", "ca1", "10")], at: 1 });
+    act(() => result.current.setScore("s1", ""));
+    act(() => queueClear(client, ["s1"]));
+
+    await waitFor(() => expect(result.current.queued).toEqual({ s1: "" }));
+    expect(result.current.cleared).toEqual([]);
+    // The server still has the score, so a refresh offline must still show
+    // the box emptied.
+    expect(readScoreDraft("m1", KEY)).toEqual({ s1: "" });
+  });
+
+  it("a number typed over a queued clear is a new change, even 0", async () => {
+    const { result } = setup(client, { scores: [score("s1", "ca1", "10")], at: 1 });
+    act(() => queueClear(client, ["s1"]));
+    await waitFor(() => expect(result.current.queued).toEqual({ s1: "" }));
+    act(() => result.current.setScore("s1", "0"));
+    expect(result.current.changed).toEqual([["s1", "0"]]);
+  });
+
+  it("puts back a score whose clear the server skipped", async () => {
+    const { result } = setup(client, { scores: [score("s1", "ca1", "10"), score("s2", "ca1", "6")], at: 1 });
+    act(() => {
+      result.current.setScore("s1", "");
+      result.current.setScore("s2", "");
+    });
+    await act(() =>
+      finishClear(client, ["s1", "s2"], {
+        cleared: [{ student_id: "s1", grade_component_id: "ca1" }],
+        skipped: [{ student_id: "s2", grade_component_id: "ca1", reason: "a newer mark exists" }],
+      }),
+    );
+
+    await waitFor(() => expect(result.current.draft.s2).toBe("6"));
+    expect(result.current.draft.s1).toBe("");
   });
 
   it("treats a queued save as committed, without deleting the only stored copy", async () => {

@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { SCHOOL_LEVELS, type SchoolLevelValue } from "@/data/school-levels";
 import { useArmSubjects } from "@/features/teaching-assignments/hooks/use-arm-subjects";
 import { useSubjects } from "@/features/settings/hooks/use-subjects";
+import { isActiveOffering, isActiveSubject } from "@/lib/school/active-subject";
 
 export interface ReviewQueueSubjectOption {
   id: string;
@@ -48,7 +49,9 @@ export function useReviewQueueSubjects(armId: string): {
 
   return useMemo(() => {
     if (armId) {
-      const offerings = armScoped.data ?? [];
+      // Active offerings only, matching the school-wide branch below: a subject
+      // turned off on this arm has no part in this term's review any more.
+      const offerings = (armScoped.data ?? []).filter(isActiveOffering);
       const options = offerings.map((o) => ({ id: o.subject.id, name: o.subject.name }));
       return {
         subjects: [...options].sort((a, b) => a.name.localeCompare(b.name)),
@@ -56,7 +59,7 @@ export function useReviewQueueSubjects(armId: string): {
       };
     }
 
-    const active = (schoolWide.data ?? []).filter((s) => s.is_active !== false);
+    const active = (schoolWide.data ?? []).filter(isActiveSubject);
     const nameCounts = new Map<string, number>();
     active.forEach((s) => nameCounts.set(s.name, (nameCounts.get(s.name) ?? 0) + 1));
 

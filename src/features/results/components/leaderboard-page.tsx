@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { ErrorState } from "@/components/shared/error-state";
 import { useClasses } from "@/features/settings/hooks/use-classes";
 import { useArmSubjects } from "@/features/teaching-assignments/hooks/use-arm-subjects";
+import { isActiveOffering } from "@/lib/school/active-subject";
 import { buildArmOptions } from "@/lib/school/arm-options";
 import { useTermSelection } from "@/lib/school/use-term-selection";
 
@@ -49,7 +50,13 @@ export function LeaderboardPage() {
   );
   const canSpanClass = !!parentClass && parentClass.arms.length > 1;
 
-  const { data: offerings } = useArmSubjects(selectedId);
+  const { data: allOfferings } = useArmSubjects(selectedId);
+  // Deactivated subjects are out of the arm's rankings, so they don't belong in
+  // the picker — the backend would still return their (stale) scores if asked.
+  const offerings = useMemo(
+    () => allOfferings?.filter(isActiveOffering),
+    [allOfferings],
+  );
   const activeSubjectId = subjectId ?? offerings?.[0]?.subject.id ?? null;
 
   const overall = useOverallLeaderboard(mode === "overall" ? selectedId : null, term.periodId);

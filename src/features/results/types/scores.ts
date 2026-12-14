@@ -67,6 +67,31 @@ export interface BulkScoreEntryResponse {
   skipped: { student_id: string; grade_component_id: string; reason: string }[];
 }
 
+// One score cell to remove. A cleared cell is deleted server-side, not stored as
+// zero, and a tombstone stops an older queued bulk-enter from putting it back.
+export interface ScoreClearItem {
+  student_id: string;
+  grade_component_id: string;
+}
+
+export interface BulkScoreClearPayload {
+  class_arm_id: string;
+  subject_id: string;
+  academic_period_id: string;
+  // Stamped when the teacher taps Save, never when the queue flushes — the
+  // same last-write-wins clock as ScoreEntryItem.marked_at.
+  cleared_at: string;
+  entries: ScoreClearItem[];
+}
+
+// `skipped` reasons come from the server: "a newer mark exists" (a score
+// entered after this clear won, so it stays) or "marked in a different class
+// arm". A 400 still refuses the whole batch, e.g. once the subject is approved.
+export interface BulkScoreClearResponse {
+  cleared: ScoreClearItem[];
+  skipped: (ScoreClearItem & { reason: string })[];
+}
+
 export interface ScoreFilters {
   class_arm_id: string;
   subject_id: string;

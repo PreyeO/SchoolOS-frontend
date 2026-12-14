@@ -5,6 +5,7 @@
 export const SCORE_ENDPOINTS = {
   LIST: () => `/api/scores/`,
   BULK_ENTER: () => `/api/scores/bulk-enter/`,
+  BULK_CLEAR: () => `/api/scores/bulk-clear/`,
 } as const;
 
 // One row per (class_arm, subject, academic_period), carrying the review status.

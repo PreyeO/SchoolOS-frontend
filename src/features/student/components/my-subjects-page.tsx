@@ -7,6 +7,7 @@ import { OfflineNotice } from "@/components/shared/offline-notice";
 import { useMe } from "@/features/me/hooks/use-me";
 import { useArmAssignments } from "@/features/teaching-assignments/hooks/use-arm-assignments";
 import { useArmSubjects } from "@/features/teaching-assignments/hooks/use-arm-subjects";
+import { isActiveOffering } from "@/lib/school/active-subject";
 import { armDisplayName } from "@/lib/school/arm-display-name";
 
 import { NotEnrolledNotice } from "./not-enrolled-notice";
@@ -42,7 +43,9 @@ export function MySubjectsPage() {
     return <NotEnrolledNotice />;
   }
 
-  const subjects = offerings.data ?? [];
+  // What the class takes now — not subjects turned off on the arm or
+  // school-wide, which the endpoint still returns as history.
+  const subjects = (offerings.data ?? []).filter(isActiveOffering);
 
   return (
     <div className="space-y-5">

@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useMutationState } from "@tanstack/react-query";
 
 import type { StudentListItem } from "@/features/students/types";
 
 import { clearScoreDraft } from "../lib/score-draft-storage";
+import { SCORE_CLEAR_MUTATION_KEY } from "./use-clear-scores";
 import { useScoreDraftSync } from "./use-score-draft-sync";
 import { usePendingScores } from "./use-score-sync";
-import type { Score } from "../types";
+import type { BulkScoreClearPayload, BulkScoreClearResponse, Score } from "../types";
 
 export interface ScoreSheetKeys {
   classArmId: string | null | undefined;
@@ -44,8 +46,9 @@ export function useScoreDraft(
   // the batch later errors it leaves this set and correctly reappears as unsaved.
   const queued = usePendingScores(classArmId, subjectId, academicPeriodId, gradeComponentId);
 
-  // The single definition of "not yet with the server". Empty means cleared,
-  // which this payload can't express, so it's never sendable; out-of-range
+  // The single definition of "a number not yet with the server" — what goes to
+  // bulk-enter. Empty boxes never do (the backend handoff is explicit: never
+  // send 0 or null to mean cleared); those are `cleared` below. Out-of-range
   // values are held in the draft but excluded here so a slip can't be submitted.
   const changed = useMemo(
     () =>
@@ -55,12 +58,31 @@ export function useScoreDraft(
         const parsed = Number(trimmed);
         if (Number.isNaN(parsed) || parsed < 0 || parsed > componentMax) return false;
         const inFlight = queued[studentId];
-        if (inFlight !== undefined) return Number(inFlight) !== parsed;
+        // "" is a queued clear: any number typed since is a change.
+        if (inFlight !== undefined) return inFlight === "" || Number(inFlight) !== parsed;
         const existing = savedForComponent.get(studentId);
         if (!existing) return true;
         return Number(existing.score_obtained) !== parsed;
       }),
     [draft, queued, savedForComponent, componentMax],
+  );
+
+  // Students whose box was emptied while the server still holds a score — what
+  // goes to bulk-clear. Only an explicit "" counts: a student with no key in
+  // the draft has simply never been touched (clearAll writes "" for everyone
+  // for exactly this reason). A queued clear counts as committed, like a
+  // queued save; a queued save that's since been emptied is a new clear.
+  const cleared = useMemo(
+    () =>
+      Object.entries(draft)
+        .filter(([studentId, value]) => {
+          if (value.trim() !== "") return false;
+          const inFlight = queued[studentId];
+          if (inFlight !== undefined) return inFlight !== "";
+          return savedForComponent.has(studentId);
+        })
+        .map(([studentId]) => studentId),
+    [draft, queued, savedForComponent],
   );
 
   // Whether the SERVER — not merely the offline queue — actually reflects
@@ -79,11 +101,14 @@ export function useScoreDraft(
   // use-enter-scores.ts's onSuccess), and the score reappears from the
   // server — exactly the reported symptom. Comparing against savedForComponent
   // instead means this only goes true once that has genuinely happened.
+  //
+  // An emptied box whose score the server still holds is unconfirmed too: a
+  // clear queued offline must survive a refresh exactly as a typed score does.
   const unconfirmedByServer = useMemo(
     () =>
       Object.entries(draft).filter(([studentId, value]) => {
         const trimmed = value.trim();
-        if (trimmed === "") return false;
+        if (trimmed === "") return savedForComponent.has(studentId);
         const parsed = Number(trimmed);
         if (Number.isNaN(parsed) || parsed < 0 || parsed > componentMax) return false;
         const existing = savedForComponent.get(studentId);
@@ -106,8 +131,65 @@ export function useScoreDraft(
     setDraft((prev) => ({ ...prev, [studentId]: value }));
   }
 
+  // A clear the server skipped (a newer score was entered after it) leaves ""
+  // in this draft over a score that should stay. Put the server's value back,
+  // once per finished clear, so the box shows the score that won and isn't
+  // left as a pending clear one Save away from erasing it. Storage is patched
+  // separately in the mutation's defaults, for when no screen is open.
+  const finishedClears = useMutationState({
+    filters: { mutationKey: SCORE_CLEAR_MUTATION_KEY, status: "success" },
+    select: (mutation) => ({
+      id: mutation.mutationId,
+      payload: mutation.state.variables as BulkScoreClearPayload | undefined,
+      skipped: (mutation.state.data as BulkScoreClearResponse | undefined)?.skipped ?? [],
+    }),
+  });
+  // Clears that finished before this screen mounted are already handled: their
+  // defaults patched storage, which is what this draft was seeded from.
+  // Replaying them here could undo a box the teacher has emptied again since.
+  const [handledClears, setHandledClears] = useState<ReadonlySet<number>>(
+    () => new Set(finishedClears.map((c) => c.id)),
+  );
+  const unhandled = finishedClears.filter((c) => !handledClears.has(c.id));
+  if (unhandled.length > 0) {
+    // Render-time adjustment, guarded by the handled set so it runs once.
+    const restore: Record<string, string | undefined> = {};
+    unhandled.forEach(({ payload, skipped }) => {
+      if (
+        !payload ||
+        payload.class_arm_id !== classArmId ||
+        payload.subject_id !== subjectId ||
+        payload.academic_period_id !== academicPeriodId
+      ) {
+        return;
+      }
+      skipped.forEach((s) => {
+        if (s.grade_component_id !== gradeComponentId) return;
+        if ((draft[s.student_id] ?? "").trim() !== "") return; // typed since
+        const kept = savedForComponent.get(s.student_id);
+        restore[s.student_id] = kept ? String(Number(kept.score_obtained)) : undefined;
+      });
+    });
+    setHandledClears(new Set([...handledClears, ...unhandled.map((c) => c.id)]));
+    if (Object.keys(restore).length > 0) {
+      setDraft((prev) => {
+        const next = { ...prev };
+        Object.entries(restore).forEach(([studentId, value]) => {
+          // Unknown yet (not in this cache): drop the key so the refetch the
+          // clear triggered seeds it.
+          if (value === undefined) delete next[studentId];
+          else next[studentId] = value;
+        });
+        return next;
+      });
+    }
+  }
+
+  // Empties every box in the column. Written as "" per student rather than an
+  // empty object so each emptied box is a deliberate clear that Save sends,
+  // survives a refresh from storage, and isn't re-filled by the next refetch.
   function clearAll() {
-    setDraft({});
+    setDraft(Object.fromEntries((students ?? []).map((s) => [s.id, ""])));
   }
 
   // Every student's running total across all components of this subject, using
@@ -126,7 +208,7 @@ export function useScoreDraft(
     return byStudent;
   }, [scores, gradeComponentId, draft]);
 
-  return { draft, savedForComponent, queued, changed, setScore, clearAll, totals, draftKey: key };
+  return { draft, savedForComponent, queued, changed, cleared, setScore, clearAll, totals, draftKey: key };
 }
 
 // A typed value is only sendable if it's a number within the component's

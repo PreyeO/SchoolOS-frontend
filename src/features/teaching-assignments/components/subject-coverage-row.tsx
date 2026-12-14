@@ -105,14 +105,16 @@ export function SubjectCoverageRow({ subject, assignments, armLabel, offeringId,
               </button>
             }
             title={`Remove ${subject.name} from ${armLabel}?`}
-            // Two backend rules worth stating up front: removal is refused once
-            // any score exists for this (arm, subject), and teacher assignments
-            // are NOT cleared — both verified against the service.
-            description={
+            // Two backend rules worth stating up front: once any score exists
+            // for this (arm, subject) the offering is deactivated rather than
+            // deleted — scores kept, but out of the lock, averages and score
+            // entry — and teacher assignments are NOT cleared. Both verified
+            // against AcademicService.remove_class_arm_subject.
+            description={`${armLabel} will no longer take this subject. Any scores already entered are kept but no longer count toward results; you can add it back later.${
               assignments.length > 0
-                ? `${armLabel} will no longer take this subject. ${assignments.length === 1 ? "The teacher" : `All ${assignments.length} teachers`} assigned to it stay assigned, so remove them too if that isn't what you want. Not possible once scores have been entered.`
-                : `${armLabel} will no longer take this subject. It stays available to add back, and can't be removed once scores have been entered.`
-            }
+                ? ` ${assignments.length === 1 ? "The teacher" : `All ${assignments.length} teachers`} assigned to it stay assigned, so remove them too if that isn't what you want.`
+                : ""
+            }`}
             confirmLabel="Remove"
             isPending={removeOffering.isPending}
             onConfirm={() => removeOffering.mutate(offeringId)}

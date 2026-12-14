@@ -3,6 +3,8 @@ import { RESULT_SUBMISSION_ENDPOINTS, SCORE_ENDPOINTS } from "@/lib/api/endpoint
 import type { PaginatedResponse } from "@/lib/api/types";
 
 import type {
+  BulkScoreClearPayload,
+  BulkScoreClearResponse,
   BulkScoreEntryPayload,
   BulkScoreEntryResponse,
   ResultSubmission,
@@ -50,6 +52,19 @@ export async function bulkEnterScores(
 ): Promise<BulkScoreEntryResponse> {
   const { data } = await apiClient.post<BulkScoreEntryResponse>(
     SCORE_ENDPOINTS.BULK_ENTER(),
+    payload,
+  );
+  return data;
+}
+
+// Deletes score cells (one or a whole column — same call). Safe to replay: a
+// repeat still reports the cell as cleared. Same gates as bulk-enter: the
+// assigned teacher only, and a 400 for the whole batch once approved.
+export async function bulkClearScores(
+  payload: BulkScoreClearPayload,
+): Promise<BulkScoreClearResponse> {
+  const { data } = await apiClient.post<BulkScoreClearResponse>(
+    SCORE_ENDPOINTS.BULK_CLEAR(),
     payload,
   );
   return data;

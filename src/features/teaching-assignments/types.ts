@@ -35,6 +35,9 @@ export interface ClassArmSubject {
   class_arm_id: string;
   class_name: string;
   arm_name: string;
+  // False when the subject was turned off on this arm after scores existed.
+  // The row is kept for history; lock, score entry and rankings ignore it.
+  is_active: boolean;
   created_at: string;
 }
 

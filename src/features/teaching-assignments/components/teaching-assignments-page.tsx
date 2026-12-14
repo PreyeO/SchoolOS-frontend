@@ -7,7 +7,7 @@ import { ErrorState } from "@/components/shared/error-state";
 import { armlessClasses, buildArmOptions } from "@/lib/school/arm-options";
 import { useClasses } from "@/features/settings/hooks/use-classes";
 import { useSubjects } from "@/features/settings/hooks/use-subjects";
-import { isActiveSubject } from "@/lib/school/active-subject";
+import { isActiveOffering, isActiveSubject } from "@/lib/school/active-subject";
 import type { SubjectResponse } from "@/features/onboarding/types";
 
 import { useArmAssignments } from "../hooks/use-arm-assignments";
@@ -34,7 +34,24 @@ export function TeachingAssignmentsPage() {
 
   const { data: assignments, isPending: assignmentsLoading } = useArmAssignments(selectedId);
 
-  const { data: offerings, isPending: offeringsLoading } = useArmSubjects(selectedId);
+  const { data: allOfferings, isPending: offeringsLoading } = useArmSubjects(selectedId);
+  // What the arm takes now. A subject removed after scores existed is kept by
+  // the backend as an inactive offering (history only), and offering it again
+  // reactivates that row — so it must count as NOT offered here, which is what
+  // puts it back in the "Offer subjects" list.
+  const offerings = useMemo(() => allOfferings?.filter(isActiveOffering), [allOfferings]);
+  // Subjects removed from this arm after scores were entered. Offering one again
+  // brings those scores back into the lock and averages, which the add dialog
+  // warns about.
+  const restorableIds = useMemo(
+    () =>
+      new Set(
+        (allOfferings ?? [])
+          .filter((o) => o.is_active === false && isActiveSubject(o.subject))
+          .map((o) => o.subject.id),
+      ),
+    [allOfferings],
+  );
 
   // Only subjects at this arm's level can be offered — the backend rejects a
   // level mismatch outright, so listing the rest would just produce a 400.
@@ -121,6 +138,7 @@ export function TeachingAssignmentsPage() {
                   classArmId={selectedId}
                   armLabel={selected?.label ?? ""}
                   available={available}
+                  restorableIds={restorableIds}
                 />
               )}
             </div>
