@@ -14,6 +14,7 @@ import { useIsSchoolAdmin } from "@/lib/auth/use-personas";
 import { SyncStatusStrip } from "@/features/attendance/components/sync-status-strip";
 import { cn } from "@/lib/utils";
 
+import { useClearScores } from "../hooks/use-clear-scores";
 import { useEnterScores } from "../hooks/use-enter-scores";
 import { useScoreDraft, scoreError } from "../hooks/use-score-draft";
 import { useLastScoreRejection } from "../hooks/use-score-sync";
@@ -79,10 +80,11 @@ export function ScoreEntryPage() {
   } = useScores(filters);
   const { data: submission } = useSubmission(filters);
   const enterScores = useEnterScores();
+  const clearScores = useClearScores();
 
   const students = roster?.students;
   const scores = scoreData?.scores;
-  const { draft, queued, changed, setScore, clearAll, totals } = useScoreDraft(
+  const { draft, queued, changed, cleared, setScore, clearAll, totals } = useScoreDraft(
     {
       classArmId: sheet?.classArmId,
       subjectId: sheet?.subjectId,
@@ -124,29 +126,47 @@ export function ScoreEntryPage() {
   // Across every component, not just the visible column: submitting freezes the
   // whole subject, so the count has to describe the whole subject.
   const savedAcrossSheet = scores?.length ?? 0;
-  const isSubmitting = enterScores.isPending && !enterScores.isPaused;
+  const isSubmitting =
+    (enterScores.isPending && !enterScores.isPaused) ||
+    (clearScores.isPending && !clearScores.isPaused);
   const queuedCount = Object.keys(queued).length;
+  const unsavedCount = changed.length + cleared.length;
 
   function focusNext(index: number) {
     const next = document.querySelector<HTMLInputElement>(`[data-score-input="${index + 1}"]`);
     next?.focus();
   }
 
+  // One Save, up to two requests: typed numbers to bulk-enter, emptied boxes to
+  // bulk-clear. Both carry the moment Save was tapped (never restamped when the
+  // queue flushes), and touch different cells, so their order doesn't matter.
   function submit() {
-    if (!sheet || !activeComponentId || !currentTerm || changed.length === 0) return;
+    if (!sheet || !activeComponentId || !currentTerm || unsavedCount === 0) return;
     setDismissedRejectionId(rejection?.id ?? null);
-    const markedAt = new Date().toISOString();
-    enterScores.mutate({
+    const tappedAt = new Date().toISOString();
+    const target = {
       class_arm_id: sheet.classArmId,
       subject_id: sheet.subjectId,
       academic_period_id: currentTerm.id,
-      entries: changed.map(([student_id, value]) => ({
-        student_id,
-        grade_component_id: activeComponentId,
-        score: Number(value.trim()),
-        marked_at: markedAt,
-      })),
-    });
+    };
+    if (changed.length > 0) {
+      enterScores.mutate({
+        ...target,
+        entries: changed.map(([student_id, value]) => ({
+          student_id,
+          grade_component_id: activeComponentId,
+          score: Number(value.trim()),
+          marked_at: tappedAt,
+        })),
+      });
+    }
+    if (cleared.length > 0) {
+      clearScores.mutate({
+        ...target,
+        cleared_at: tappedAt,
+        entries: cleared.map((student_id) => ({ student_id, grade_component_id: activeComponentId })),
+      });
+    }
   }
 
   // Reachable only if a teacher persona was removed while the screen was open —
@@ -209,12 +229,14 @@ export function ScoreEntryPage() {
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-clay" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-ink">
-              {rejection.entryCount} score{rejection.entryCount === 1 ? "" : "s"} couldn&rsquo;t be
-              saved
+              {rejection.entryCount} score{rejection.entryCount === 1 ? "" : "s"} couldn&rsquo;t be{" "}
+              {rejection.kind === "clear" ? "removed" : "saved"}
             </p>
             <p className="mt-0.5 text-sm text-n-600">{rejection.message}</p>
             <p className="mt-1 text-xs text-n-400">
-              They&rsquo;re still in the column below — nothing you typed was lost.
+              {rejection.kind === "clear"
+                ? "Those boxes are still empty below, but the scores are still saved."
+                : "They’re still in the column below — nothing you typed was lost."}
             </p>
           </div>
           <button
@@ -399,11 +421,21 @@ export function ScoreEntryPage() {
                     {!locked && (
                       <div className="flex flex-wrap items-center justify-end gap-3 border-t border-n-100 px-5 py-3">
                         <span className="mr-auto text-xs text-n-400">
-                          {changed.length > 0
-                            ? `${changed.length} unsaved change${changed.length === 1 ? "" : "s"}.`
+                          {unsavedCount > 0
+                            ? `${unsavedCount} unsaved change${unsavedCount === 1 ? "" : "s"}.`
                             : queuedCount > 0
                               ? "Saved on this device — will sync when you're back online."
                               : "No unsaved changes."}
+                          {/* Emptying a box deletes a saved score on Save. Said
+                              in words, because an empty box looks the same
+                              whether it's being cleared or was never filled. */}
+                          {cleared.length > 0 && (
+                            <span className="text-clay">
+                              {" "}
+                              {cleared.length} saved score{cleared.length === 1 ? "" : "s"} will be
+                              removed.
+                            </span>
+                          )}
                         </span>
                         <Button
                           type="button"
@@ -412,7 +444,7 @@ export function ScoreEntryPage() {
                           // which is finished work from the teacher's point of
                           // view. Only a live request should lock the button —
                           // conflating the two would strand them mid-column.
-                          disabled={changed.length === 0 || invalidCount > 0 || isSubmitting}
+                          disabled={unsavedCount === 0 || invalidCount > 0 || isSubmitting}
                         >
                           {isSubmitting ? "Saving…" : "Save scores"}
                         </Button>
@@ -433,7 +465,7 @@ export function ScoreEntryPage() {
           submission={submission}
           status={status}
           savedCount={savedAcrossSheet}
-          unsavedCount={changed.length}
+          unsavedCount={unsavedCount}
           components={components}
           enteredByComponent={enteredByComponent}
           studentCount={students.length}

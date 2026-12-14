@@ -3465,6 +3465,63 @@ included (`subject.is_active: false`), and the page used them all.
   step-back test now waits for Next to go, because page 1 first renders from
   cache (27 rows) before refetching (25); it was racing that.
 
+### Subjects turned off on one arm (2026-12-10, development)
+The backend now **deactivates the offering** (`ClassArmSubjectOffering.is_active`)
+when a subject with scores is removed from an arm, instead of refusing, and
+re-offering it reactivates that row. So a subject can now be off in two ways:
+school-wide (`subject.is_active`) or on one arm (`offering.is_active`).
+`GET /class-arms/{id}/subjects/` returns both kinds.
+- **`isActiveOffering`** (`lib/school/active-subject.ts`) requires both flags,
+  mirroring `_expected_subjects_for_arm`. Used by `lockableSubjects` (it only
+  checked the subject before), broadsheet columns (the second pass for subjects
+  the payload still has scores for is kept, for broadsheets locked before the
+  deactivation), the leaderboard's subject picker, the review queue's
+  arm-scoped subject filter, My subjects, and Teaching Assignments.
+- **Teaching Assignments** treated an inactive offering as offered, so it
+  couldn't be re-offered. It now drops out of the coverage list and reappears
+  in "Add subjects", which warns when a ticked subject was removed after scores
+  were entered: adding it back brings those scores back into results.
+- The remove-subject confirmation no longer says removal is impossible once
+  scores exist.
+
+### Clearing scores (2026-12-14, development)
+`POST /api/scores/bulk-clear/` `{class_arm_id, subject_id, academic_period_id,
+cleared_at?, entries: [{student_id, grade_component_id}]}`. Deletes the cells
+and writes a `ScoreClear` tombstone, so an older queued bulk-enter can't put
+one back (it comes back `skipped`, reason containing "cleared"). A clear older
+than an existing mark is skipped "a newer mark exists". Same gates as
+bulk-enter: assigned teacher only, 400 for the whole batch once approved.
+- **Emptying a box is now a change, and Save sends it.** Before, an emptied box
+  was never sendable and "Clear column" only blanked the device draft (the saved
+  scores came back on the next refetch). Now `useScoreDraft` returns `cleared`:
+  boxes holding an explicit `""` where the server (or the queue) still has a
+  score. Save sends `changed` to bulk-enter and `cleared` to bulk-clear, both
+  stamped with the tap time. Never send 0/null through bulk-enter to mean empty.
+- **On the offline queue, unlike "Unmark all".** Clearing here is part of the
+  same Save as typing, so an online-only clear would make Save behave
+  differently depending on the column. Tombstones make ordering irrelevant.
+  `registerScoreClearDefaults` (QueryProvider) holds all success/error handling
+  so a rehydrated clear behaves the same.
+- **Queue state reads both keys.** `usePendingScores` reports a queued clear as
+  `""` (so it counts as committed), `useScoreQueue` counts clears, and
+  `useLastScoreRejection` covers refused clears ("couldn't be removed").
+- **A queued clear must survive an offline refresh:** `unconfirmedByServer`
+  counts an emptied box whose score the server still holds, so the stored
+  draft isn't dropped early (the same bug the 2026-09 offline fix was about).
+- **`clearAll` writes `""` per student**, not `{}`. An empty object reads as
+  "untouched", which the next refetch refilled.
+- **Skipped clears put the score back.** The draft still holds `""` over a
+  score that won; left alone it reads as a pending clear, one Save from erasing
+  the newer mark. The defaults strip those `""`s from device storage, and an
+  open sheet restores them from cache once per finished clear (`useScoreDraft`,
+  seeded with clears that finished before mount so they aren't replayed).
+- Footer says "N saved scores will be removed." in clay, since an empty box
+  looks the same whether it's being cleared or was never filled.
+- Tests: `use-clear-scores.test.ts` (cache removal, tapped-at time sent as-is,
+  skip patches storage, refusal), and five new cases in
+  `use-score-draft.test.tsx`. **Not verified live or clicked through**,
+  including offline.
+
 ## Next up
 
 Nothing is queued. The last full route audit (2026-08-31) found the backend
