@@ -3,7 +3,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { getErrorMessage } from "@/lib/api/get-error-message";
+import { getErrorMessage, isTimeoutError } from "@/lib/api/get-error-message";
 import { saveBlob } from "@/lib/api/save-blob";
 
 import { getClassArmReportCards, getReportCardPdf } from "../api/report-card-export-api";
@@ -65,6 +65,13 @@ export function useDownloadClassReportCards() {
         { duration: 10000 },
       );
     },
-    onError: (error) => toast.error(getErrorMessage(error)),
+    // A timeout here means the server was still preparing the file, not that the
+    // connection dropped; "check your connection" sends staff looking for the wrong fault.
+    onError: (error) =>
+      toast.error(
+        isTimeoutError(error)
+          ? "This class took too long to prepare. Try again, or download report cards one at a time."
+          : getErrorMessage(error),
+      ),
   });
 }
